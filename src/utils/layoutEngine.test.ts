@@ -174,4 +174,31 @@ describe('layoutEngine', () => {
     expect(zoomed.cropX + zoomed.cropW).toBeLessThanOrEqual(2000);
     expect(zoomed.cropY + zoomed.cropH).toBeLessThanOrEqual(1000);
   });
+
+  it('produces valid overlapping slots with deterministic rotation for counts 50 down to 2', () => {
+    for (let count = MAX_GRID_COUNT; count >= MIN_GRID_COUNT; count--) {
+      const slots = computeLayout({
+        count,
+        layoutMode: 'overlap',
+        canvasWidth: 1000,
+        canvasHeight: 1000,
+        padding: 16,
+        gap: 0,
+        overlapAmount: 35,
+        overlapTilt: 10,
+      });
+      expect(slots).toHaveLength(count);
+      let totalArea = 0;
+      for (const s of slots) {
+        expect(s.w).toBeGreaterThan(0);
+        expect(s.h).toBeGreaterThan(0);
+        expect(Math.abs(s.rotation ?? 0)).toBeLessThanOrEqual(10);
+        totalArea += s.w * s.h;
+      }
+      // Enlarged cards in overlap mode should have combined area exceeding canvas when count >= 4
+      if (count >= 4) {
+        expect(totalArea).toBeGreaterThan(968 * 968);
+      }
+    }
+  });
 });

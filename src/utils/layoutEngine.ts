@@ -1,4 +1,4 @@
-export type LayoutMode = 'auto' | 'equal' | 'hero';
+export type LayoutMode = 'auto' | 'equal' | 'hero' | 'overlap';
 export type FitMode = 'cover' | 'contain';
 export type ExportFormat = 'png' | 'jpeg' | 'webp';
 
@@ -33,6 +33,8 @@ export interface SlotRect {
   y: number;
   w: number;
   h: number;
+  /** Default rotation in degrees (0 for standard grid modes, subtle tilt for overlap mode) */
+  rotation?: number;
 }
 
 export interface LayoutInput {
@@ -44,6 +46,10 @@ export interface LayoutInput {
   padding: number;
   /** Gap in reference-canvas px (0..40 at 1000px long edge) */
   gap: number;
+  /** Overlap percentage (10..60) for 'overlap' layoutMode */
+  overlapAmount?: number;
+  /** Max tilt in degrees (0..20) for 'overlap' layoutMode */
+  overlapTilt?: number;
 }
 
 export function getCanvasDimensions(
@@ -139,6 +145,57 @@ export function computeLayout(input: LayoutInput): SlotRect[] {
 
   const effectiveMode: LayoutMode =
     input.layoutMode === 'hero' && count > MAX_HERO_COUNT ? 'auto' : input.layoutMode;
+
+  if (effectiveMode === 'overlap') {
+    const overlapPct = Math.min(60, Math.max(10, input.overlapAmount ?? 30));
+    const maxTilt = Math.min(20, Math.max(0, input.overlapTilt ?? 8));
+    const { cols, rows } = chooseAutoGridDimensions(count, innerW, innerH);
+    const scaleBoost = 1 + overlapPct / 100;
+
+    // Inset centers slightly so enlarged cards stay comfortably inside the canvas
+    const baseCellW = innerW / cols;
+    const baseCellH = innerH / rows;
+    const cardW = Math.max(1, Math.round(Math.min(innerW * 0.85, baseCellW * scaleBoost)));
+    const cardH = Math.max(1, Math.round(Math.min(innerH * 0.85, baseCellH * scaleBoost)));
+
+    const usableX = Math.max(0, innerW - cardW);
+    const usableY = Math.max(0, innerH - cardH);
+
+    const slots: SlotRect[] = [];
+    let idx = 0;
+    for (let r = 0; r < rows; r++) {
+      const rowCount = r === rows - 1 ? count - r * cols : cols;
+      const yFrac = rows === 1 ? 0.5 : r / (rows - 1);
+
+      for (let c = 0; c < rowCount && idx < count; c++) {
+        const xFrac = rowCount === 1 ? 0.5 : c / (rowCount - 1);
+        // Deterministic subtle organic jitter + alternating tilt
+        const hashA = Math.sin((idx + 1) * 12.9898) * 43758.5453;
+        const hashB = Math.sin((idx + 1) * 78.233) * 43758.5453;
+        const jitterX = (hashA - Math.floor(hashA) - 0.5) * baseCellW * 0.16;
+        const jitterY = (hashB - Math.floor(hashB) - 0.5) * baseCellH * 0.16;
+
+        const rawX = pad + xFrac * usableX + jitterX;
+        const rawY = pad + yFrac * usableY + jitterY;
+        const x = Math.round(Math.max(pad * 0.25, Math.min(canvasW - cardW - pad * 0.25, rawX)));
+        const y = Math.round(Math.max(pad * 0.25, Math.min(canvasH - cardH - pad * 0.25, rawY)));
+
+        const tiltWave = Math.sin((idx + 1) * 2.39996); // golden-angle spread in [-1, 1]
+        const rotation = Math.round(tiltWave * maxTilt * 10) / 10;
+
+        slots.push({
+          index: idx,
+          x,
+          y,
+          w: cardW,
+          h: cardH,
+          rotation,
+        });
+        idx++;
+      }
+    }
+    return slots;
+  }
 
   if (effectiveMode === 'hero') {
     const slots: SlotRect[] = [];

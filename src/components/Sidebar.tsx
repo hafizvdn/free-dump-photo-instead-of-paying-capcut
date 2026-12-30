@@ -129,12 +129,13 @@ export function Sidebar({
         <span className="mb-2 block text-xs font-semibold uppercase tracking-wider text-zinc-400">
           Layout Template
         </span>
-        <div className="grid grid-cols-3 gap-1.5">
+        <div className="grid grid-cols-2 gap-1.5">
           {(
             [
               { id: 'auto', label: 'Auto-Fit', desc: 'Zero gaps' },
               { id: 'equal', label: 'Uniform', desc: 'Equal cols' },
               { id: 'hero', label: 'Hero', desc: '2–6 photos' },
+              { id: 'overlap', label: 'Overlap', desc: 'Layered & free drag' },
             ] as const
           ).map((tpl) => {
             const disabled = tpl.id === 'hero' && !heroAllowed;
@@ -216,20 +217,54 @@ export function Sidebar({
 
       {/* Sliders */}
       <div className="space-y-3">
-        <div>
-          <div className="mb-1 flex justify-between text-xs">
-            <span className="text-zinc-400">Gap (Spacing)</span>
-            <span className="font-mono text-zinc-200">{style.gap}px</span>
+        {layoutMode === 'overlap' ? (
+          <>
+            <div>
+              <div className="mb-1 flex justify-between text-xs">
+                <span className="text-zinc-400">Overlap Amount</span>
+                <span className="font-mono text-zinc-200">{style.overlapAmount}%</span>
+              </div>
+              <input
+                type="range"
+                min={10}
+                max={60}
+                value={style.overlapAmount}
+                onChange={(e) => onStyleChange({ overlapAmount: Number(e.target.value) })}
+                className="h-1.5 w-full cursor-pointer accent-indigo-500"
+              />
+            </div>
+
+            <div>
+              <div className="mb-1 flex justify-between text-xs">
+                <span className="text-zinc-400">Organic Tilt</span>
+                <span className="font-mono text-zinc-200">{style.overlapTilt}°</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={20}
+                value={style.overlapTilt}
+                onChange={(e) => onStyleChange({ overlapTilt: Number(e.target.value) })}
+                className="h-1.5 w-full cursor-pointer accent-indigo-500"
+              />
+            </div>
+          </>
+        ) : (
+          <div>
+            <div className="mb-1 flex justify-between text-xs">
+              <span className="text-zinc-400">Gap (Spacing)</span>
+              <span className="font-mono text-zinc-200">{style.gap}px</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={40}
+              value={style.gap}
+              onChange={(e) => onStyleChange({ gap: Number(e.target.value) })}
+              className="h-1.5 w-full cursor-pointer accent-indigo-500"
+            />
           </div>
-          <input
-            type="range"
-            min={0}
-            max={40}
-            value={style.gap}
-            onChange={(e) => onStyleChange({ gap: Number(e.target.value) })}
-            className="h-1.5 w-full cursor-pointer accent-indigo-500"
-          />
-        </div>
+        )}
 
         <div>
           <div className="mb-1 flex justify-between text-xs">

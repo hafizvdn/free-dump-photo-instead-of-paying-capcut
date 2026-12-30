@@ -1,5 +1,8 @@
 node_modules/
 dist/
 rust-engine/target/
+brag-output/
+brag-output-*/
+debug.log
 *.local
 .DS_Store

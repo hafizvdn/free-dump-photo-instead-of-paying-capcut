@@ -1,5 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Crop, ImagePlus, X } from 'lucide-react';
+import {
+  ArrowDownToLine,
+  ArrowUpToLine,
+  Crop,
+  ImagePlus,
+  Minus,
+  Plus,
+  RotateCcw,
+  RotateCw,
+  X,
+} from 'lucide-react';
 import {
   computeCropRect,
   computeLayout,
@@ -8,7 +18,7 @@ import {
   type AspectRatioPreset,
   type LayoutMode,
 } from '../utils/layoutEngine';
-import type { CollageStyle, PhotoItem } from '../types';
+import type { CollageStyle, PhotoItem, PhotoLayer } from '../types';
 
 interface CanvasPreviewProps {
   gridCount: number;
@@ -21,6 +31,9 @@ interface CanvasPreviewProps {
   onRemoveSlot: (index: number) => void;
   onSlotUploadClick: (index: number) => void;
   onEditCrop: (index: number, slotAspect: number) => void;
+  onUpdateSlotLayer: (index: number, patch: Partial<PhotoLayer>) => void;
+  onBringToFront: (index: number) => void;
+  onSendToBack: (index: number) => void;
 }
 
 export function CanvasPreview({
@@ -34,14 +47,31 @@ export function CanvasPreview({
   onRemoveSlot,
   onSlotUploadClick,
   onEditCrop,
+  onUpdateSlotLayer,
+  onBringToFront,
+  onSendToBack,
 }: CanvasPreviewProps) {
   const stageRef = useRef<HTMLDivElement>(null);
+  const canvasBoxRef = useRef<HTMLDivElement>(null);
   const [stageSize, setStageSize] = useState({ width: 640, height: 640 });
   const [draggedSlot, setDraggedSlot] = useState<number | null>(null);
   const [dragOverSlot, setDragOverSlot] = useState<number | null>(null);
   const [selectedSlot, setSelectedSlot] = useState<number | null>(null);
   const [isFileDragging, setIsFileDragging] = useState(false);
   const [natSizes, setNatSizes] = useState<Record<string, { w: number; h: number }>>({});
+
+  // Pointer-drag state for free positioning in Overlap mode
+  const freeDragRef = useRef<{
+    index: number;
+    pointerId: number;
+    startX: number;
+    startY: number;
+    origOffsetX: number;
+    origOffsetY: number;
+    moved: boolean;
+  } | null>(null);
+
+  const isOverlap = layoutMode === 'overlap';
 
   useEffect(() => {
     const el = stageRef.current;
@@ -77,8 +107,19 @@ export function CanvasPreview({
         canvasHeight: refDims.height,
         padding: style.padding,
         gap: style.gap,
+        overlapAmount: style.overlapAmount,
+        overlapTilt: style.overlapTilt,
       }),
-    [gridCount, layoutMode, refDims.width, refDims.height, style.padding, style.gap]
+    [
+      gridCount,
+      layoutMode,
+      refDims.width,
+      refDims.height,
+      style.padding,
+      style.gap,
+      style.overlapAmount,
+      style.overlapTilt,
+    ]
   );
 
   // Fit preview canvas cleanly inside available stage area
@@ -104,6 +145,11 @@ export function CanvasPreview({
       onSlotUploadClick(index);
       return;
     }
+    if (isOverlap) {
+      setSelectedSlot(index);
+      onBringToFront(index);
+      return;
+    }
     if (selectedSlot === null) {
       setSelectedSlot(index);
     } else if (selectedSlot === index) {
@@ -114,9 +160,16 @@ export function CanvasPreview({
     }
   };
 
+  const selectedPhoto = selectedSlot !== null ? slots[selectedSlot] ?? null : null;
+
   return (
     <main
       ref={stageRef}
+      onClick={(e) => {
+        if (e.target === stageRef.current || e.target === canvasBoxRef.current) {
+          setSelectedSlot(null);
+        }
+      }}
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes('Files')) {
           e.preventDefault();
@@ -146,6 +199,7 @@ export function CanvasPreview({
       )}
 
       <div
+        ref={canvasBoxRef}
         className={`relative overflow-hidden shadow-2xl ring-1 ring-white/10 ${
           isTransparent ? 'bg-checkerboard' : ''
         }`}
@@ -158,30 +212,112 @@ export function CanvasPreview({
         {layoutRects.map((rect) => {
           const photo = slots[rect.index] ?? null;
           const isSelected = selectedSlot === rect.index;
-          const isDragTarget = dragOverSlot === rect.index && draggedSlot !== rect.index;
+          const isDragTarget = !isOverlap && dragOverSlot === rect.index && draggedSlot !== rect.index;
+
+          // Compute effective rect & rotation (applies layer transform in Overlap mode)
+          let effX = rect.x;
+          let effY = rect.y;
+          let effW = rect.w;
+          let effH = rect.h;
+          let effRot = 0;
+          let effZ = rect.index + 1;
+
+          if (isOverlap) {
+            if (photo) {
+              effW = Math.max(1, Math.round(rect.w * photo.layer.scale));
+              effH = Math.max(1, Math.round(rect.h * photo.layer.scale));
+              effX = Math.round(
+                rect.x + (rect.w - effW) * 0.5 + photo.layer.offsetX * refDims.width
+              );
+              effY = Math.round(
+                rect.y + (rect.h - effH) * 0.5 + photo.layer.offsetY * refDims.height
+              );
+              effRot = (rect.rotation ?? 0) + photo.layer.rotationDelta;
+              effZ = photo.layer.zIndex + 100;
+            } else {
+              effRot = rect.rotation ?? 0;
+              effZ = rect.index + 1;
+            }
+          }
 
           return (
             <div
               key={rect.index}
               role="button"
               tabIndex={0}
-              draggable={Boolean(photo)}
-              onClick={() => handleSlotClick(rect.index)}
+              draggable={!isOverlap && Boolean(photo)}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (freeDragRef.current?.moved) return;
+                handleSlotClick(rect.index);
+              }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault();
                   handleSlotClick(rect.index);
                 }
               }}
+              onPointerDown={(e) => {
+                if (!isOverlap || !photo) return;
+                // Ignore clicks on overlay action buttons
+                if ((e.target as HTMLElement).closest('button')) return;
+                e.stopPropagation();
+                e.currentTarget.setPointerCapture(e.pointerId);
+                setSelectedSlot(rect.index);
+                onBringToFront(rect.index);
+                freeDragRef.current = {
+                  index: rect.index,
+                  pointerId: e.pointerId,
+                  startX: e.clientX,
+                  startY: e.clientY,
+                  origOffsetX: photo.layer.offsetX,
+                  origOffsetY: photo.layer.offsetY,
+                  moved: false,
+                };
+              }}
+              onPointerMove={(e) => {
+                const drag = freeDragRef.current;
+                if (!drag || drag.index !== rect.index || drag.pointerId !== e.pointerId) return;
+                const dx = e.clientX - drag.startX;
+                const dy = e.clientY - drag.startY;
+                if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
+                  drag.moved = true;
+                }
+                const nextOffsetX = Math.max(
+                  -0.85,
+                  Math.min(0.85, drag.origOffsetX + dx / Math.max(1, previewDims.width))
+                );
+                const nextOffsetY = Math.max(
+                  -0.85,
+                  Math.min(0.85, drag.origOffsetY + dy / Math.max(1, previewDims.height))
+                );
+                onUpdateSlotLayer(rect.index, { offsetX: nextOffsetX, offsetY: nextOffsetY });
+              }}
+              onPointerUp={(e) => {
+                const drag = freeDragRef.current;
+                if (drag && drag.pointerId === e.pointerId) {
+                  const wasMoved = drag.moved;
+                  freeDragRef.current = null;
+                  if (wasMoved) {
+                    // Prevent immediate click handler from re-triggering
+                    setTimeout(() => {
+                      freeDragRef.current = null;
+                    }, 0);
+                  }
+                }
+              }}
+              onPointerCancel={() => {
+                freeDragRef.current = null;
+              }}
               onDragStart={(e) => {
-                if (!photo) return;
+                if (isOverlap || !photo) return;
                 setDraggedSlot(rect.index);
                 e.dataTransfer.effectAllowed = 'move';
                 e.dataTransfer.setData('text/plain', String(rect.index));
               }}
               onDragOver={(e) => {
                 e.preventDefault();
-                if (draggedSlot !== null || e.dataTransfer.types.includes('Files')) {
+                if (!isOverlap && (draggedSlot !== null || e.dataTransfer.types.includes('Files'))) {
                   setDragOverSlot(rect.index);
                 }
               }}
@@ -198,7 +334,7 @@ export function CanvasPreview({
                   onFilesDropped(e.dataTransfer.files, rect.index);
                   return;
                 }
-                if (draggedSlot !== null && draggedSlot !== rect.index) {
+                if (!isOverlap && draggedSlot !== null && draggedSlot !== rect.index) {
                   onSwapSlots(draggedSlot, rect.index);
                 }
                 setDraggedSlot(null);
@@ -211,15 +347,17 @@ export function CanvasPreview({
                 photo
                   ? 'cursor-grab active:cursor-grabbing'
                   : 'flex cursor-pointer items-center justify-center border border-dashed border-zinc-500/40 bg-zinc-800/35 hover:border-indigo-400/70 hover:bg-indigo-500/10'
-              } ${isSelected ? 'ring-2 ring-indigo-400 ring-offset-1 ring-offset-zinc-950' : ''} ${
-                isDragTarget ? 'ring-2 ring-emerald-400' : ''
-              }`}
+              } ${isOverlap && photo ? 'touch-none shadow-lg' : ''} ${
+                isSelected ? 'ring-2 ring-indigo-400 ring-offset-1 ring-offset-zinc-950' : ''
+              } ${isDragTarget ? 'ring-2 ring-emerald-400' : ''}`}
               style={{
-                left: `${(rect.x / refDims.width) * 100}%`,
-                top: `${(rect.y / refDims.height) * 100}%`,
-                width: `${(rect.w / refDims.width) * 100}%`,
-                height: `${(rect.h / refDims.height) * 100}%`,
+                left: `${(effX / refDims.width) * 100}%`,
+                top: `${(effY / refDims.height) * 100}%`,
+                width: `${(effW / refDims.width) * 100}%`,
+                height: `${(effH / refDims.height) * 100}%`,
                 borderRadius: `${scaledCornerRadius}px`,
+                transform: effRot !== 0 ? `rotate(${effRot}deg)` : undefined,
+                zIndex: isOverlap ? effZ : undefined,
               }}
             >
               {photo ? (
@@ -237,8 +375,8 @@ export function CanvasPreview({
                       const crop = computeCropRect(
                         nat.w,
                         nat.h,
-                        rect.w,
-                        rect.h,
+                        effW,
+                        effH,
                         photo.crop.panX,
                         photo.crop.panY,
                         photo.crop.zoom
@@ -294,7 +432,7 @@ export function CanvasPreview({
                             aria-label={`Position and crop photo in slot ${rect.index + 1}`}
                             onClick={(e) => {
                               e.stopPropagation();
-                              onEditCrop(rect.index, rect.w / Math.max(1, rect.h));
+                              onEditCrop(rect.index, effW / Math.max(1, effH));
                             }}
                             className={`flex h-6 w-6 items-center justify-center rounded-full text-zinc-100 transition hover:bg-indigo-500 ${
                               hasCustomCrop ? 'bg-indigo-600/90' : 'bg-zinc-950/75'
@@ -333,9 +471,115 @@ export function CanvasPreview({
         })}
       </div>
 
-      {selectedSlot !== null && (
+      {/* Bottom Floating Bar: Swap hint (grid modes) OR Layer Controls (Overlap mode) */}
+      {selectedSlot !== null && selectedPhoto && !isOverlap && (
         <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-indigo-500/40 bg-zinc-950/90 px-3 py-1 text-xs text-indigo-200 shadow-lg">
           Slot {selectedSlot + 1} selected — tap another photo to swap
+        </div>
+      )}
+
+      {selectedSlot !== null && selectedPhoto && isOverlap && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="absolute bottom-3 left-1/2 z-30 flex max-w-[95%] -translate-x-1/2 flex-wrap items-center justify-center gap-1 rounded-full border border-zinc-700 bg-zinc-950/95 px-2.5 py-1.5 text-xs text-zinc-200 shadow-xl backdrop-blur-xs"
+        >
+          <button
+            type="button"
+            title="Bring to front"
+            onClick={() => onBringToFront(selectedSlot)}
+            className="inline-flex items-center gap-1 rounded-full px-2 py-1 hover:bg-zinc-800"
+          >
+            <ArrowUpToLine className="h-3.5 w-3.5 text-indigo-400" />
+            <span className="hidden sm:inline">Front</span>
+          </button>
+          <button
+            type="button"
+            title="Send to back"
+            onClick={() => onSendToBack(selectedSlot)}
+            className="inline-flex items-center gap-1 rounded-full px-2 py-1 hover:bg-zinc-800"
+          >
+            <ArrowDownToLine className="h-3.5 w-3.5 text-zinc-400" />
+            <span className="hidden sm:inline">Back</span>
+          </button>
+
+          <span className="mx-0.5 h-4 w-px bg-zinc-800" />
+
+          <button
+            type="button"
+            title="Shrink photo"
+            aria-label="Shrink photo"
+            onClick={() =>
+              onUpdateSlotLayer(selectedSlot, {
+                scale: Math.max(0.5, Math.round((selectedPhoto.layer.scale - 0.12) * 100) / 100),
+              })
+            }
+            className="rounded-full p-1 hover:bg-zinc-800"
+          >
+            <Minus className="h-3.5 w-3.5" />
+          </button>
+          <span className="min-w-[36px] text-center font-mono text-[11px] text-zinc-300">
+            {Math.round(selectedPhoto.layer.scale * 100)}%
+          </span>
+          <button
+            type="button"
+            title="Enlarge photo"
+            aria-label="Enlarge photo"
+            onClick={() =>
+              onUpdateSlotLayer(selectedSlot, {
+                scale: Math.min(2.2, Math.round((selectedPhoto.layer.scale + 0.12) * 100) / 100),
+              })
+            }
+            className="rounded-full p-1 hover:bg-zinc-800"
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </button>
+
+          <span className="mx-0.5 h-4 w-px bg-zinc-800" />
+
+          <button
+            type="button"
+            title="Rotate left"
+            aria-label="Rotate left"
+            onClick={() =>
+              onUpdateSlotLayer(selectedSlot, {
+                rotationDelta: Math.max(-45, selectedPhoto.layer.rotationDelta - 5),
+              })
+            }
+            className="rounded-full p-1 hover:bg-zinc-800"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            title="Rotate right"
+            aria-label="Rotate right"
+            onClick={() =>
+              onUpdateSlotLayer(selectedSlot, {
+                rotationDelta: Math.min(45, selectedPhoto.layer.rotationDelta + 5),
+              })
+            }
+            className="rounded-full p-1 hover:bg-zinc-800"
+          >
+            <RotateCw className="h-3.5 w-3.5" />
+          </button>
+
+          <span className="mx-0.5 h-4 w-px bg-zinc-800" />
+
+          <button
+            type="button"
+            title="Reset position, size, and tilt"
+            onClick={() =>
+              onUpdateSlotLayer(selectedSlot, {
+                offsetX: 0,
+                offsetY: 0,
+                scale: 1,
+                rotationDelta: 0,
+              })
+            }
+            className="rounded-full px-2 py-1 text-[11px] text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+          >
+            Reset
+          </button>
         </div>
       )}
     </main>

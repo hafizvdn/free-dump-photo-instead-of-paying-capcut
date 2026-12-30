@@ -9,6 +9,8 @@ export interface WorkerSlotPayload {
   panX: number;
   panY: number;
   zoom: number;
+  rotation: number;
+  zIndex: number;
 }
 
 export interface ExportWorkerConfig {

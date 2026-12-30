@@ -11,12 +11,33 @@ export interface PhotoCrop {
 
 export const DEFAULT_CROP: PhotoCrop = { panX: 0, panY: 0, zoom: 1 };
 
+export interface PhotoLayer {
+  /** Offset from default slot position, normalized to canvas dimensions */
+  offsetX: number;
+  offsetY: number;
+  /** Size multiplier in [0.5, 2.2] */
+  scale: number;
+  /** Extra rotation in degrees [-45, 45] */
+  rotationDelta: number;
+  /** Higher zIndex renders on top */
+  zIndex: number;
+}
+
+export const DEFAULT_LAYER: PhotoLayer = {
+  offsetX: 0,
+  offsetY: 0,
+  scale: 1,
+  rotationDelta: 0,
+  zIndex: 0,
+};
+
 export interface PhotoItem {
   id: string;
   file: File;
   url: string;
   name: string;
   crop: PhotoCrop;
+  layer: PhotoLayer;
 }
 
 export interface CollageStyle {
@@ -25,6 +46,10 @@ export interface CollageStyle {
   padding: number;
   cornerRadius: number;
   bgColor: string;
+  /** Overlap amount (10..60%) used in 'overlap' layout mode */
+  overlapAmount: number;
+  /** Max organic tilt angle (0..20 deg) used in 'overlap' layout mode */
+  overlapTilt: number;
 }
 
 export interface BgPreset {

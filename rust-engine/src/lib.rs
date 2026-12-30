@@ -24,8 +24,8 @@ struct CollageConfig {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SlotConfig {
-    x: u32,
-    y: u32,
+    x: i32,
+    y: i32,
     w: u32,
     h: u32,
     image_index: Option<u32>,
@@ -35,6 +35,10 @@ struct SlotConfig {
     pan_y: f64,
     #[serde(default = "default_zoom")]
     zoom: f64,
+    #[serde(default)]
+    rotation: f32,
+    #[serde(default)]
+    z_index: i32,
 }
 
 fn default_zoom() -> f64 {
@@ -176,6 +180,46 @@ fn apply_exif_orientation(img: DynamicImage, orientation: u16) -> RgbaImage {
     }
 }
 
+/// Smooth anti-aliased rounded-rectangle coverage in [0.0, 1.0] for floating-point local coords (x, y) in [0, w] x [0, h].
+#[inline]
+fn rounded_rect_alpha_f32(x: f32, y: f32, w: f32, h: f32, radius: f32) -> f32 {
+    let half_w = w * 0.5;
+    let half_h = h * 0.5;
+    let r = radius.max(0.0).min(half_w).min(half_h);
+    let qx = (x - half_w).abs() - (half_w - r);
+    let qy = (y - half_h).abs() - (half_h - r);
+    let out_dist = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt();
+    let in_dist = qx.max(qy).min(0.0);
+    let sdf = out_dist + in_dist - r;
+    (0.5 - sdf).clamp(0.0, 1.0)
+}
+
+#[inline]
+fn sample_bilinear(buf: &[u8], w: u32, h: u32, x: f32, y: f32) -> [u8; 4] {
+    let fx = (x - 0.5).clamp(0.0, (w - 1) as f32);
+    let fy = (y - 0.5).clamp(0.0, (h - 1) as f32);
+    let x0 = fx.floor() as u32;
+    let y0 = fy.floor() as u32;
+    let x1 = (x0 + 1).min(w - 1);
+    let y1 = (y0 + 1).min(h - 1);
+    let tx = fx - x0 as f32;
+    let ty = fy - y0 as f32;
+
+    let idx = |px: u32, py: u32| -> usize { ((py * w + px) * 4) as usize };
+    let i00 = idx(x0, y0);
+    let i10 = idx(x1, y0);
+    let i01 = idx(x0, y1);
+    let i11 = idx(x1, y1);
+
+    let mut out = [0u8; 4];
+    for c in 0..4 {
+        let top = buf[i00 + c] as f32 * (1.0 - tx) + buf[i10 + c] as f32 * tx;
+        let bot = buf[i01 + c] as f32 * (1.0 - tx) + buf[i11 + c] as f32 * tx;
+        out[c] = (top * (1.0 - ty) + bot * ty).round().clamp(0.0, 255.0) as u8;
+    }
+    out
+}
+
 /// Smooth anti-aliased rounded-rectangle coverage in [0.0, 1.0] for pixel (px, py) inside (w, h).
 #[inline]
 fn rounded_rect_alpha(px: u32, py: u32, w: u32, h: u32, radius: f32) -> f32 {
@@ -265,8 +309,13 @@ fn render_collage_impl(
         .count() as u32;
     let mut processed: u32 = 0;
 
+    // Sort slots back-to-front by (z_index, original_order) so overlapping photos layer accurately.
+    let mut ordered_indices: Vec<usize> = (0..config.slots.len()).collect();
+    ordered_indices.sort_by_key(|&i| (config.slots[i].z_index, i));
+
     // Strictly process one slot at a time so decoded source buffers are dropped immediately.
-    for slot in &config.slots {
+    for slot_idx in ordered_indices {
+        let slot = &config.slots[slot_idx];
         let img_idx = match slot.image_index {
             Some(idx) => idx,
             None => continue,
@@ -344,26 +393,75 @@ fn render_collage_impl(
 
         let dst_buf = dst_fir.into_vec();
         let radius = config.corner_radius.max(0.0);
+        let canvas_w_i32 = config.canvas_width as i32;
+        let canvas_h_i32 = config.canvas_height as i32;
 
-        for py in 0..dst_h {
-            let cy = slot.y + offset_y + py;
-            if cy >= config.canvas_height {
-                continue;
+        if slot.rotation.abs() < 0.01 {
+            for py in 0..dst_h {
+                let cy = slot.y + (offset_y + py) as i32;
+                if cy < 0 || cy >= canvas_h_i32 {
+                    continue;
+                }
+                let row_start = (py * dst_w * 4) as usize;
+                for px in 0..dst_w {
+                    let cx = slot.x + (offset_x + px) as i32;
+                    if cx < 0 || cx >= canvas_w_i32 {
+                        continue;
+                    }
+                    let mask =
+                        rounded_rect_alpha(offset_x + px, offset_y + py, slot.w, slot.h, radius);
+                    if mask <= 0.0 {
+                        continue;
+                    }
+                    let i = row_start + (px * 4) as usize;
+                    let src_px = [dst_buf[i], dst_buf[i + 1], dst_buf[i + 2], dst_buf[i + 3]];
+                    let dst_px = canvas.get_pixel_mut(cx as u32, cy as u32);
+                    blend_pixel(dst_px, src_px, mask);
+                }
             }
-            let row_start = (py * dst_w * 4) as usize;
-            for px in 0..dst_w {
-                let cx = slot.x + offset_x + px;
-                if cx >= config.canvas_width {
-                    continue;
+        } else {
+            let theta = slot.rotation.to_radians();
+            let cos_t = theta.cos();
+            let sin_t = theta.sin();
+            let sw = slot.w as f32;
+            let sh = slot.h as f32;
+            let center_x = slot.x as f32 + sw * 0.5;
+            let center_y = slot.y as f32 + sh * 0.5;
+
+            let half_ext_x = (sw * 0.5 * cos_t.abs() + sh * 0.5 * sin_t.abs()).ceil() + 2.0;
+            let half_ext_y = (sw * 0.5 * sin_t.abs() + sh * 0.5 * cos_t.abs()).ceil() + 2.0;
+
+            let min_x = ((center_x - half_ext_x).floor() as i32).max(0);
+            let max_x = ((center_x + half_ext_x).ceil() as i32).min(canvas_w_i32 - 1);
+            let min_y = ((center_y - half_ext_y).floor() as i32).max(0);
+            let max_y = ((center_y + half_ext_y).ceil() as i32).min(canvas_h_i32 - 1);
+
+            let ox_f = offset_x as f32;
+            let oy_f = offset_y as f32;
+            let dw_f = dst_w as f32;
+            let dh_f = dst_h as f32;
+
+            for cy in min_y..=max_y {
+                let dy = cy as f32 + 0.5 - center_y;
+                for cx in min_x..=max_x {
+                    let dx = cx as f32 + 0.5 - center_x;
+                    // Inverse rotation into local slot coordinates
+                    let lx = dx * cos_t + dy * sin_t + sw * 0.5;
+                    let ly = -dx * sin_t + dy * cos_t + sh * 0.5;
+
+                    let mask = rounded_rect_alpha_f32(lx, ly, sw, sh, radius);
+                    if mask <= 0.0 {
+                        continue;
+                    }
+                    let sx = lx - ox_f;
+                    let sy = ly - oy_f;
+                    if sx < 0.0 || sy < 0.0 || sx >= dw_f || sy >= dh_f {
+                        continue;
+                    }
+                    let src_px = sample_bilinear(&dst_buf, dst_w, dst_h, sx, sy);
+                    let dst_px = canvas.get_pixel_mut(cx as u32, cy as u32);
+                    blend_pixel(dst_px, src_px, mask);
                 }
-                let mask = rounded_rect_alpha(offset_x + px, offset_y + py, slot.w, slot.h, radius);
-                if mask <= 0.0 {
-                    continue;
-                }
-                let i = row_start + (px * 4) as usize;
-                let src_px = [dst_buf[i], dst_buf[i + 1], dst_buf[i + 2], dst_buf[i + 3]];
-                let dst_px = canvas.get_pixel_mut(cx, cy);
-                blend_pixel(dst_px, src_px, mask);
             }
         }
         drop(dst_buf);

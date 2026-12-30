@@ -86,8 +86,11 @@ export function ExportModal({
         canvasHeight: outputDims.height,
         padding: style.padding,
         gap: style.gap,
+        overlapAmount: style.overlapAmount,
+        overlapTilt: style.overlapTilt,
       });
 
+      const isOverlap = layoutMode === 'overlap';
       const buffers: ArrayBuffer[] = [];
       const workerSlots = await Promise.all(
         layoutRects.map(async (rect) => {
@@ -102,20 +105,45 @@ export function ExportModal({
               panX: 0,
               panY: 0,
               zoom: 1,
+              rotation: 0,
+              zIndex: rect.index,
             };
           }
           const arrayBuffer = await item.file.arrayBuffer();
           const imageIndex = buffers.length;
           buffers.push(arrayBuffer);
+
+          let x = rect.x;
+          let y = rect.y;
+          let w = rect.w;
+          let h = rect.h;
+          let rotation = 0;
+          let zIndex = rect.index;
+
+          if (isOverlap) {
+            w = Math.max(1, Math.round(rect.w * item.layer.scale));
+            h = Math.max(1, Math.round(rect.h * item.layer.scale));
+            x = Math.round(
+              rect.x + (rect.w - w) * 0.5 + item.layer.offsetX * outputDims.width
+            );
+            y = Math.round(
+              rect.y + (rect.h - h) * 0.5 + item.layer.offsetY * outputDims.height
+            );
+            rotation = (rect.rotation ?? 0) + item.layer.rotationDelta;
+            zIndex = item.layer.zIndex;
+          }
+
           return {
-            x: rect.x,
-            y: rect.y,
-            w: rect.w,
-            h: rect.h,
+            x,
+            y,
+            w,
+            h,
             imageIndex,
             panX: item.crop.panX,
             panY: item.crop.panY,
             zoom: item.crop.zoom,
+            rotation,
+            zIndex,
           };
         })
       );

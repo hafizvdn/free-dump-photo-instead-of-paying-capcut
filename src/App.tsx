@@ -14,9 +14,11 @@ import {
 import {
   ACCEPTED_IMAGE_TYPES,
   DEFAULT_CROP,
+  DEFAULT_LAYER,
   type CollageStyle,
   type PhotoCrop,
   type PhotoItem,
+  type PhotoLayer,
 } from './types';
 
 function createEmptySlots(): Array<PhotoItem | null> {
@@ -38,6 +40,8 @@ export function App() {
     padding: 12,
     cornerRadius: 8,
     bgColor: '#FFFFFF',
+    overlapAmount: 32,
+    overlapTilt: 8,
   });
   const [slots, setSlots] = useState<Array<PhotoItem | null>>(createEmptySlots);
   const [exportOpen, setExportOpen] = useState(false);
@@ -89,6 +93,7 @@ export function App() {
             url: URL.createObjectURL(file),
             name: file.name,
             crop: { ...DEFAULT_CROP },
+            layer: { ...DEFAULT_LAYER, zIndex: targetSlot + 1 },
           };
         }
 
@@ -102,6 +107,7 @@ export function App() {
               url: URL.createObjectURL(file),
               name: file.name,
               crop: { ...DEFAULT_CROP },
+              layer: { ...DEFAULT_LAYER, zIndex: i + 1 },
             };
           }
         }
@@ -139,6 +145,39 @@ export function App() {
       if (!item) return prev;
       const next = [...prev];
       next[index] = { ...item, crop };
+      return next;
+    });
+  }, []);
+
+  const handleUpdateSlotLayer = useCallback((index: number, patch: Partial<PhotoLayer>) => {
+    setSlots((prev) => {
+      const item = prev[index];
+      if (!item) return prev;
+      const next = [...prev];
+      next[index] = { ...item, layer: { ...item.layer, ...patch } };
+      return next;
+    });
+  }, []);
+
+  const handleBringToFront = useCallback((index: number) => {
+    setSlots((prev) => {
+      const item = prev[index];
+      if (!item) return prev;
+      const maxZ = prev.reduce((acc, s) => (s ? Math.max(acc, s.layer.zIndex) : acc), 0);
+      if (item.layer.zIndex === maxZ && maxZ > 0) return prev;
+      const next = [...prev];
+      next[index] = { ...item, layer: { ...item.layer, zIndex: maxZ + 1 } };
+      return next;
+    });
+  }, []);
+
+  const handleSendToBack = useCallback((index: number) => {
+    setSlots((prev) => {
+      const item = prev[index];
+      if (!item) return prev;
+      const minZ = prev.reduce((acc, s) => (s ? Math.min(acc, s.layer.zIndex) : acc), 0);
+      const next = [...prev];
+      next[index] = { ...item, layer: { ...item.layer, zIndex: minZ - 1 } };
       return next;
     });
   }, []);
@@ -219,6 +258,9 @@ export function App() {
           onRemoveSlot={handleRemoveSlot}
           onSlotUploadClick={(idx) => openFilePicker(idx)}
           onEditCrop={(slotIndex, slotAspect) => setEditingCrop({ slotIndex, slotAspect })}
+          onUpdateSlotLayer={handleUpdateSlotLayer}
+          onBringToFront={handleBringToFront}
+          onSendToBack={handleSendToBack}
         />
       </div>
 
