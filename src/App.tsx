@@ -3,6 +3,7 @@ import { TopBar } from './components/TopBar';
 import { Sidebar } from './components/Sidebar';
 import { CanvasPreview } from './components/CanvasPreview';
 import { ExportModal } from './components/ExportModal';
+import { CropModal } from './components/CropModal';
 import {
   ASPECT_RATIOS,
   MAX_GRID_COUNT,
@@ -10,7 +11,13 @@ import {
   type AspectRatioPreset,
   type LayoutMode,
 } from './utils/layoutEngine';
-import { ACCEPTED_IMAGE_TYPES, type CollageStyle, type PhotoItem } from './types';
+import {
+  ACCEPTED_IMAGE_TYPES,
+  DEFAULT_CROP,
+  type CollageStyle,
+  type PhotoCrop,
+  type PhotoItem,
+} from './types';
 
 function createEmptySlots(): Array<PhotoItem | null> {
   return Array.from({ length: MAX_GRID_COUNT }, () => null);
@@ -34,6 +41,10 @@ export function App() {
   });
   const [slots, setSlots] = useState<Array<PhotoItem | null>>(createEmptySlots);
   const [exportOpen, setExportOpen] = useState(false);
+  const [editingCrop, setEditingCrop] = useState<{
+    slotIndex: number;
+    slotAspect: number;
+  } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const targetSlotRef = useRef<number | null>(null);
@@ -77,6 +88,7 @@ export function App() {
             file,
             url: URL.createObjectURL(file),
             name: file.name,
+            crop: { ...DEFAULT_CROP },
           };
         }
 
@@ -89,6 +101,7 @@ export function App() {
               file,
               url: URL.createObjectURL(file),
               name: file.name,
+              crop: { ...DEFAULT_CROP },
             };
           }
         }
@@ -116,6 +129,16 @@ export function App() {
       URL.revokeObjectURL(item.url);
       const next = [...prev];
       next[index] = null;
+      return next;
+    });
+  }, []);
+
+  const handleUpdateSlotCrop = useCallback((index: number, crop: PhotoCrop) => {
+    setSlots((prev) => {
+      const item = prev[index];
+      if (!item) return prev;
+      const next = [...prev];
+      next[index] = { ...item, crop };
       return next;
     });
   }, []);
@@ -195,6 +218,7 @@ export function App() {
           onSwapSlots={handleSwapSlots}
           onRemoveSlot={handleRemoveSlot}
           onSlotUploadClick={(idx) => openFilePicker(idx)}
+          onEditCrop={(slotIndex, slotAspect) => setEditingCrop({ slotIndex, slotAspect })}
         />
       </div>
 
@@ -209,6 +233,14 @@ export function App() {
           }
           targetSlotRef.current = null;
         }}
+      />
+
+      <CropModal
+        photo={editingCrop !== null ? slots[editingCrop.slotIndex] ?? null : null}
+        slotIndex={editingCrop?.slotIndex ?? null}
+        slotAspect={editingCrop?.slotAspect ?? 1}
+        onSave={handleUpdateSlotCrop}
+        onClose={() => setEditingCrop(null)}
       />
 
       <ExportModal

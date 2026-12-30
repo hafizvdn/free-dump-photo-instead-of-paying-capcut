@@ -93,12 +93,30 @@ export function ExportModal({
         layoutRects.map(async (rect) => {
           const item = slots[rect.index];
           if (!item) {
-            return { x: rect.x, y: rect.y, w: rect.w, h: rect.h, imageIndex: null };
+            return {
+              x: rect.x,
+              y: rect.y,
+              w: rect.w,
+              h: rect.h,
+              imageIndex: null,
+              panX: 0,
+              panY: 0,
+              zoom: 1,
+            };
           }
           const arrayBuffer = await item.file.arrayBuffer();
           const imageIndex = buffers.length;
           buffers.push(arrayBuffer);
-          return { x: rect.x, y: rect.y, w: rect.w, h: rect.h, imageIndex };
+          return {
+            x: rect.x,
+            y: rect.y,
+            w: rect.w,
+            h: rect.h,
+            imageIndex,
+            panX: item.crop.panX,
+            panY: item.crop.panY,
+            zoom: item.crop.zoom,
+          };
         })
       );
 

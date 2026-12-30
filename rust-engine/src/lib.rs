@@ -29,6 +29,16 @@ struct SlotConfig {
     w: u32,
     h: u32,
     image_index: Option<u32>,
+    #[serde(default)]
+    pan_x: f64,
+    #[serde(default)]
+    pan_y: f64,
+    #[serde(default = "default_zoom")]
+    zoom: f64,
+}
+
+fn default_zoom() -> f64 {
+    1.0
 }
 
 fn parse_bg_color(hex: &str, allow_alpha: bool) -> [u8; 4] {
@@ -289,7 +299,11 @@ fn render_collage_impl(
         let src_fir = FirImage::from_vec_u8(src_w, src_h, src_rgba.into_raw(), PixelType::U8x4)
             .map_err(|e| JsValue::from_str(&format!("Resize source error: {e}")))?;
 
-        let (dst_w, dst_h, offset_x, offset_y, resize_opts) = if is_contain {
+        let zoom = slot.zoom.clamp(1.0, 4.0);
+        let pan_x = slot.pan_x.clamp(-1.0, 1.0);
+        let pan_y = slot.pan_y.clamp(-1.0, 1.0);
+
+        let (dst_w, dst_h, offset_x, offset_y, resize_opts) = if is_contain && zoom <= 1.001 {
             let scale = (slot.w as f64 / src_w as f64).min(slot.h as f64 / src_h as f64);
             let fit_w = ((src_w as f64 * scale).round() as u32).clamp(1, slot.w);
             let fit_h = ((src_h as f64 * scale).round() as u32).clamp(1, slot.h);
@@ -299,18 +313,23 @@ fn render_collage_impl(
                 .resize_alg(ResizeAlg::Convolution(FilterType::CatmullRom));
             (fit_w, fit_h, ox, oy, opts)
         } else {
-            // Cover: center-crop source to match slot aspect ratio before resizing
-            let src_aspect = src_w as f64 / src_h as f64;
+            // Cover or zoomed crop: matches layoutEngine.ts computeCropRect 1:1
+            let src_wf = src_w as f64;
+            let src_hf = src_h as f64;
+            let src_aspect = src_wf / src_hf;
             let dst_aspect = slot.w as f64 / slot.h as f64;
-            let (crop_x, crop_y, crop_w, crop_h) = if src_aspect > dst_aspect {
-                let cw = (src_h as f64 * dst_aspect).min(src_w as f64);
-                let cx = (src_w as f64 - cw) * 0.5;
-                (cx, 0.0, cw, src_h as f64)
+            let (base_w, base_h) = if src_aspect > dst_aspect {
+                ((src_hf * dst_aspect).min(src_wf), src_hf)
             } else {
-                let ch = (src_w as f64 / dst_aspect).min(src_h as f64);
-                let cy = (src_h as f64 - ch) * 0.5;
-                (0.0, cy, src_w as f64, ch)
+                (src_wf, (src_wf / dst_aspect).min(src_hf))
             };
+            let crop_w = (base_w / zoom).max(1.0);
+            let crop_h = (base_h / zoom).max(1.0);
+            let max_pan_x = ((src_wf - crop_w) * 0.5).max(0.0);
+            let max_pan_y = ((src_hf - crop_h) * 0.5).max(0.0);
+            let crop_x = (max_pan_x - pan_x * max_pan_x).clamp(0.0, (src_wf - crop_w).max(0.0));
+            let crop_y = (max_pan_y - pan_y * max_pan_y).clamp(0.0, (src_hf - crop_h).max(0.0));
+
             let opts = ResizeOptions::new()
                 .resize_alg(ResizeAlg::Convolution(FilterType::CatmullRom))
                 .crop(crop_x, crop_y, crop_w, crop_h);

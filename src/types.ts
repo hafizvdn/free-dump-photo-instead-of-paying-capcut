@@ -1,10 +1,22 @@
 import type { FitMode } from './utils/layoutEngine';
 
+export interface PhotoCrop {
+  /** Horizontal pan offset in [-1, 1] (0 = center, +1 = dragged right showing left edge) */
+  panX: number;
+  /** Vertical pan offset in [-1, 1] (0 = center, +1 = dragged down showing top edge) */
+  panY: number;
+  /** Zoom factor in [1, 4] (1 = default cover/fit) */
+  zoom: number;
+}
+
+export const DEFAULT_CROP: PhotoCrop = { panX: 0, panY: 0, zoom: 1 };
+
 export interface PhotoItem {
   id: string;
   file: File;
   url: string;
   name: string;
+  crop: PhotoCrop;
 }
 
 export interface CollageStyle {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   ASPECT_RATIOS,
+  computeCropRect,
   computeLayout,
   getCanvasDimensions,
   MAX_GRID_COUNT,
@@ -149,5 +150,28 @@ describe('layoutEngine', () => {
       expect(s.w).toBeGreaterThan(0);
       expect(s.h).toBeGreaterThan(0);
     }
+  });
+
+  it('computes exact in-bounds crop rectangles for pan and zoom', () => {
+    // 2000x1000 landscape photo into 1:1 slot
+    const centered = computeCropRect(2000, 1000, 500, 500, 0, 0, 1);
+    expect(centered).toEqual({ cropX: 500, cropY: 0, cropW: 1000, cropH: 1000 });
+
+    // Dragged all the way right (+1) reveals left edge (cropX = 0)
+    const panRight = computeCropRect(2000, 1000, 500, 500, 1, 0, 1);
+    expect(panRight).toEqual({ cropX: 0, cropY: 0, cropW: 1000, cropH: 1000 });
+
+    // Dragged all the way left (-1) reveals right edge (cropX = 1000)
+    const panLeft = computeCropRect(2000, 1000, 500, 500, -1, 0, 1);
+    expect(panLeft).toEqual({ cropX: 1000, cropY: 0, cropW: 1000, cropH: 1000 });
+
+    // 2x zoom halves crop window and stays strictly inside source bounds
+    const zoomed = computeCropRect(2000, 1000, 500, 500, 0.5, -1, 2);
+    expect(zoomed.cropW).toBe(500);
+    expect(zoomed.cropH).toBe(500);
+    expect(zoomed.cropX).toBeGreaterThanOrEqual(0);
+    expect(zoomed.cropY).toBe(500);
+    expect(zoomed.cropX + zoomed.cropW).toBeLessThanOrEqual(2000);
+    expect(zoomed.cropY + zoomed.cropH).toBeLessThanOrEqual(1000);
   });
 });

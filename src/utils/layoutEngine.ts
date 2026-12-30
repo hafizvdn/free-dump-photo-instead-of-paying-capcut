@@ -233,3 +233,55 @@ export function computeLayout(input: LayoutInput): SlotRect[] {
 
   return slots;
 }
+
+export interface CropRect {
+  cropX: number;
+  cropY: number;
+  cropW: number;
+  cropH: number;
+}
+
+/**
+ * Deterministic cover/zoom crop rectangle in source image pixel space.
+ * Matches rust-engine/src/lib.rs 1:1 so live preview and WASM export align identically.
+ */
+export function computeCropRect(
+  srcW: number,
+  srcH: number,
+  dstW: number,
+  dstH: number,
+  panX = 0,
+  panY = 0,
+  zoom = 1
+): CropRect {
+  const safeSrcW = Math.max(1, srcW);
+  const safeSrcH = Math.max(1, srcH);
+  const safeDstW = Math.max(1, dstW);
+  const safeDstH = Math.max(1, dstH);
+  const z = Math.min(4, Math.max(1, zoom));
+  const px = Math.min(1, Math.max(-1, panX));
+  const py = Math.min(1, Math.max(-1, panY));
+
+  const srcAspect = safeSrcW / safeSrcH;
+  const dstAspect = safeDstW / safeDstH;
+
+  let baseW: number;
+  let baseH: number;
+  if (srcAspect > dstAspect) {
+    baseW = Math.min(safeSrcW, safeSrcH * dstAspect);
+    baseH = safeSrcH;
+  } else {
+    baseW = safeSrcW;
+    baseH = Math.min(safeSrcH, safeSrcW / dstAspect);
+  }
+
+  const cropW = Math.max(1, baseW / z);
+  const cropH = Math.max(1, baseH / z);
+  const maxPanX = Math.max(0, (safeSrcW - cropW) * 0.5);
+  const maxPanY = Math.max(0, (safeSrcH - cropH) * 0.5);
+
+  const cropX = Math.min(safeSrcW - cropW, Math.max(0, maxPanX - px * maxPanX));
+  const cropY = Math.min(safeSrcH - cropH, Math.max(0, maxPanY - py * maxPanY));
+
+  return { cropX, cropY, cropW, cropH };
+}

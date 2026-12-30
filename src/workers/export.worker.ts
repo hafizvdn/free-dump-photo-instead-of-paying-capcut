@@ -6,6 +6,9 @@ export interface WorkerSlotPayload {
   w: number;
   h: number;
   imageIndex: number | null;
+  panX: number;
+  panY: number;
+  zoom: number;
 }
 
 export interface ExportWorkerConfig {

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ImagePlus, X } from 'lucide-react';
+import { Crop, ImagePlus, X } from 'lucide-react';
 import {
+  computeCropRect,
   computeLayout,
   getCanvasDimensions,
   REFERENCE_LONG_EDGE,
@@ -19,6 +20,7 @@ interface CanvasPreviewProps {
   onSwapSlots: (indexA: number, indexB: number) => void;
   onRemoveSlot: (index: number) => void;
   onSlotUploadClick: (index: number) => void;
+  onEditCrop: (index: number, slotAspect: number) => void;
 }
 
 export function CanvasPreview({
@@ -31,6 +33,7 @@ export function CanvasPreview({
   onSwapSlots,
   onRemoveSlot,
   onSlotUploadClick,
+  onEditCrop,
 }: CanvasPreviewProps) {
   const stageRef = useRef<HTMLDivElement>(null);
   const [stageSize, setStageSize] = useState({ width: 640, height: 640 });
@@ -38,6 +41,7 @@ export function CanvasPreview({
   const [dragOverSlot, setDragOverSlot] = useState<number | null>(null);
   const [selectedSlot, setSelectedSlot] = useState<number | null>(null);
   const [isFileDragging, setIsFileDragging] = useState(false);
+  const [natSizes, setNatSizes] = useState<Record<string, { w: number; h: number }>>({});
 
   useEffect(() => {
     const el = stageRef.current;
@@ -220,27 +224,101 @@ export function CanvasPreview({
             >
               {photo ? (
                 <>
-                  <img
-                    src={photo.url}
-                    alt={photo.name}
-                    draggable={false}
-                    decoding="async"
-                    className={`h-full w-full ${
-                      style.fitMode === 'contain' ? 'object-contain' : 'object-cover'
-                    }`}
-                  />
-                  <button
-                    type="button"
-                    aria-label={`Remove photo from slot ${rect.index + 1}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (selectedSlot === rect.index) setSelectedSlot(null);
-                      onRemoveSlot(rect.index);
-                    }}
-                    className="absolute top-1 right-1 flex h-6 w-6 items-center justify-center rounded-full bg-zinc-950/75 text-zinc-100 opacity-0 transition hover:bg-red-500 group-hover:opacity-100 focus:opacity-100"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
+                  {(() => {
+                    const useContain = style.fitMode === 'contain' && photo.crop.zoom <= 1.001;
+                    const nat = natSizes[photo.id];
+                    const hasCustomCrop =
+                      Math.abs(photo.crop.panX) > 0.005 ||
+                      Math.abs(photo.crop.panY) > 0.005 ||
+                      photo.crop.zoom > 1.005;
+
+                    let imgStyle: React.CSSProperties | undefined;
+                    if (!useContain && nat) {
+                      const crop = computeCropRect(
+                        nat.w,
+                        nat.h,
+                        rect.w,
+                        rect.h,
+                        photo.crop.panX,
+                        photo.crop.panY,
+                        photo.crop.zoom
+                      );
+                      imgStyle = {
+                        position: 'absolute',
+                        width: `${(nat.w / crop.cropW) * 100}%`,
+                        height: `${(nat.h / crop.cropH) * 100}%`,
+                        left: `${-(crop.cropX / crop.cropW) * 100}%`,
+                        top: `${-(crop.cropY / crop.cropH) * 100}%`,
+                        maxWidth: 'none',
+                      };
+                    }
+
+                    return (
+                      <>
+                        <img
+                          src={photo.url}
+                          alt={photo.name}
+                          draggable={false}
+                          decoding="async"
+                          onLoad={(e) => {
+                            const el = e.currentTarget;
+                            if (el.naturalWidth > 0 && el.naturalHeight > 0) {
+                              setNatSizes((prev) =>
+                                prev[photo.id]?.w === el.naturalWidth &&
+                                prev[photo.id]?.h === el.naturalHeight
+                                  ? prev
+                                  : {
+                                      ...prev,
+                                      [photo.id]: { w: el.naturalWidth, h: el.naturalHeight },
+                                    }
+                              );
+                            }
+                          }}
+                          style={imgStyle}
+                          className={
+                            imgStyle
+                              ? undefined
+                              : `h-full w-full ${useContain ? 'object-contain' : 'object-cover'}`
+                          }
+                        />
+                        <div
+                          className={`absolute top-1 right-1 flex items-center gap-1 transition ${
+                            isSelected
+                              ? 'opacity-100'
+                              : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            title="Position & Crop photo"
+                            aria-label={`Position and crop photo in slot ${rect.index + 1}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onEditCrop(rect.index, rect.w / Math.max(1, rect.h));
+                            }}
+                            className={`flex h-6 w-6 items-center justify-center rounded-full text-zinc-100 transition hover:bg-indigo-500 ${
+                              hasCustomCrop ? 'bg-indigo-600/90' : 'bg-zinc-950/75'
+                            }`}
+                          >
+                            <Crop className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            title="Remove photo"
+                            aria-label={`Remove photo from slot ${rect.index + 1}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (selectedSlot === rect.index) setSelectedSlot(null);
+                              onRemoveSlot(rect.index);
+                            }}
+                            className="flex h-6 w-6 items-center justify-center rounded-full bg-zinc-950/75 text-zinc-100 transition hover:bg-red-500"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </>
+                    );
+                  })()}
                 </>
               ) : (
                 <div className="flex flex-col items-center gap-1 text-zinc-400">
