@@ -1,0 +1,16 @@
+{
+  "name": "gridcraft-wasm",
+  "type": "module",
+  "description": "Single-threaded Rust WASM photo collage compositor for GridCraft",
+  "version": "0.1.0",
+  "files": [
+    "gridcraft_wasm_bg.wasm",
+    "gridcraft_wasm.js",
+    "gridcraft_wasm.d.ts"
+  ],
+  "main": "gridcraft_wasm.js",
+  "types": "gridcraft_wasm.d.ts",
+  "sideEffects": [
+    "./snippets/*"
+  ]
+}
